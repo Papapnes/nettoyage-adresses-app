@@ -8,11 +8,16 @@
 # 6) Supprime duplication unité finale: "820-105 ... 820" -> "820-105 ..."
 
 import re
+from html import escape
+from zipfile import ZipFile, BadZipFile
 import pandas as pd
 import streamlit as st
 from io import BytesIO, StringIO
 from collections import Counter
 from difflib import SequenceMatcher
+
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+MAX_EXCEL_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
 
 # ---- Page & layout ----
 st.set_page_config(
@@ -56,9 +61,20 @@ st.markdown('<p class="sub">Importez votre fichier CSV/XLSX, corrigez les adress
 # ============================
 def read_any(uploaded_file) -> pd.DataFrame:
     name = uploaded_file.name.lower()
+    if uploaded_file.size > MAX_UPLOAD_BYTES:
+        raise ValueError("Fichier supérieur à 10 Mo.")
+    if not name.endswith((".csv", ".xlsx")):
+        raise ValueError("Format de fichier non pris en charge.")
 
     # Excel
-    if name.endswith((".xlsx", ".xls")):
+    if name.endswith(".xlsx"):
+        uploaded_file.seek(0)
+        try:
+            with ZipFile(uploaded_file) as archive:
+                if sum(item.file_size for item in archive.infolist()) > MAX_EXCEL_UNCOMPRESSED_BYTES:
+                    raise ValueError("Fichier Excel décompressé supérieur à 50 Mo.")
+        except BadZipFile as exc:
+            raise ValueError("Fichier Excel invalide.") from exc
         uploaded_file.seek(0)
         return pd.read_excel(uploaded_file)
 
@@ -501,13 +517,13 @@ def diff_html(a: str, b: str) -> str:
     out = []
     for tag, i1, i2, j1, j2 in sm.get_opcodes():
         if tag == 'equal':
-            out.append(f'<span class="eq">{b[j1:j2]}</span>')
+            out.append(f'<span class="eq">{escape(b[j1:j2])}</span>')
         elif tag == 'insert':
-            out.append(f'<span class="ins">{b[j1:j2]}</span>')
+            out.append(f'<span class="ins">{escape(b[j1:j2])}</span>')
         elif tag == 'delete':
-            out.append(f'<span class="del">{a[i1:i2]}</span>')
+            out.append(f'<span class="del">{escape(a[i1:i2])}</span>')
         elif tag == 'replace':
-            out.append(f'<span class="del">{a[i1:i2]}</span><span class="ins">{b[j1:j2]}</span>')
+            out.append(f'<span class="del">{escape(a[i1:i2])}</span><span class="ins">{escape(b[j1:j2])}</span>')
     return '<div class="diff">' + "".join(out).replace(" ", "&nbsp;") + '</div>'
 
 # ==================
@@ -535,7 +551,7 @@ except Exception as e:
     st.stop()
 
 cols = list(df.columns)
-st.markdown("Colonnes détectées : " + " ".join([f'<span class="badge">{c}</span>' for c in cols]), unsafe_allow_html=True)
+st.markdown("Colonnes détectées : " + " ".join([f'<span class="badge">{escape(str(c))}</span>' for c in cols]), unsafe_allow_html=True)
 
 # Détection auto + override utilisateur
 try:
@@ -612,8 +628,8 @@ with tab_compare:
             html = diff_html(a, b)
             rows.append(f"""
                 <tr>
-                  <td>{a}</td>
-                  <td>{b}</td>
+                  <td>{escape(a)}</td>
+                  <td>{escape(b)}</td>
                   <td>{html}</td>
                 </tr>
             """)
@@ -622,7 +638,7 @@ with tab_compare:
         <table style="width:100%; border-collapse:collapse;">
           <thead>
             <tr style="text-align:left; border-bottom:1px solid #e5e7eb;">
-              <th style="padding:6px 4px;">{col_rue}</th>
+              <th style="padding:6px 4px;">{escape(str(col_rue))}</th>
               <th style="padding:6px 4px;">Rue_corrigee</th>
               <th style="padding:6px 4px;">Différences</th>
             </tr>
@@ -691,3 +707,4 @@ with tab_stats:
             file_name="rapport_diagnostics_adresses.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         )
+
